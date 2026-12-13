@@ -1,0 +1,7 @@
+# AudioVision Studio — Module 2 (montage et mixage audio)
+# Python 3.10 à 3.13, Windows 10/11 (testé aussi sous Linux)
+PySide6>=6.6          # interface graphique + Qt Multimedia (pré-écoute)
+numpy>=1.26           # calcul sur les signaux
+scipy>=1.11           # rééchantillonnage polyphasé, filtres du limiteur
+soundfile>=0.12.1     # lecture/écriture WAV, FLAC, OGG, MP3 (libsndfile incluse)
+imageio-ffmpeg>=0.5   # FFmpeg de secours si FFmpeg n'est pas installé sur le PC

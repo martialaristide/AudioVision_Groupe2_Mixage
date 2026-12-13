@@ -1,0 +1,17 @@
+{
+  "schema": "audiovision.tracks/v1",
+  "producer": "groupe1.simulation (groupe 2)",
+  "source": "entretien_simule.wav",
+  "tracks": [
+    {
+      "path": "../medias/voix_A_partie1.wav",
+      "name": "Intervenant A",
+      "role": "voix_principale"
+    },
+    {
+      "path": "../medias/voix_B_partie1.wav",
+      "name": "Intervenant B",
+      "role": "voix_secondaire"
+    }
+  ]
+}

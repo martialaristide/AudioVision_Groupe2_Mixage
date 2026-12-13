@@ -1,0 +1,17 @@
+{
+  "schema": "audiovision.mix/v1",
+  "producer": "groupe2.mixage",
+  "path": "mix_demo.wav",
+  "format": "wav",
+  "sample_rate": 48000,
+  "channels": 2,
+  "duration": 28.1,
+  "peak_dbfs": -2.53,
+  "rms_dbfs": -17.77,
+  "other_files": [
+    "mix_demo.mp3"
+  ],
+  "project": "projet_demo.avproj",
+  "project_name": "Démonstration AudioVision — groupe 2",
+  "created": "2026-12-12T22:20:12"
+}

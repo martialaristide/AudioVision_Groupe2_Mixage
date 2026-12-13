@@ -1,0 +1,6 @@
+Dossier optionnel : copiez ici ffmpeg.exe (third_party/ffmpeg/bin/ffmpeg.exe)
+pour livrer FFmpeg avec l'application. Ordre de recherche du module :
+ 1. variable d'environnement AUDIOVISION_FFMPEG
+ 2. third_party/ffmpeg/bin/ffmpeg.exe (ce dossier)
+ 3. ffmpeg du PATH (ex. winget install Gyan.FFmpeg)
+ 4. copie fournie par le paquet pip imageio-ffmpeg

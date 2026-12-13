@@ -1,0 +1,198 @@
+{
+  "schema": "audiovision.mixproject/v1",
+  "name": "Démonstration AudioVision — groupe 2",
+  "sample_rate": 48000,
+  "channels": 2,
+  "ducking": {
+    "enabled": true,
+    "depth_db": 10.0,
+    "threshold_db": -40.0,
+    "attack": 0.08,
+    "release": 0.6,
+    "hold": 0.3
+  },
+  "master": {
+    "gain_db": 0.0,
+    "limiter": true,
+    "ceiling_db": -1.0,
+    "normalize": false,
+    "anti_click_ms": 3.0
+  },
+  "metadata": {},
+  "tracks": [
+    {
+      "id": "track_da388e1a",
+      "name": "Voix principale (A)",
+      "kind": "voix_principale",
+      "volume_db": 0.0,
+      "pan": -0.1,
+      "mute": false,
+      "solo": false,
+      "duck": null,
+      "clips": [
+        {
+          "source": "medias/voix_A_partie1.wav",
+          "duration": 5.5,
+          "start": 2.0,
+          "in_point": 0.0,
+          "name": "voix_A_partie1",
+          "gain_db": 0.0,
+          "fade_in": 0.0,
+          "fade_out": 0.15,
+          "fade_curve": "equal_power",
+          "loop": false,
+          "loop_end": null,
+          "loop_crossfade": 0.05,
+          "loop_offset": 0.0,
+          "muted": false,
+          "source_duration": 5.5,
+          "id": "clip_42a2af65"
+        },
+        {
+          "source": "medias/voix_A_partie2.wav",
+          "duration": 4.2,
+          "start": 7.35,
+          "in_point": 0.0,
+          "name": "voix_A_partie2",
+          "gain_db": 0.0,
+          "fade_in": 0.15,
+          "fade_out": 0.0,
+          "fade_curve": "equal_power",
+          "loop": false,
+          "loop_end": null,
+          "loop_crossfade": 0.05,
+          "loop_offset": 0.0,
+          "muted": false,
+          "source_duration": 4.2,
+          "id": "clip_08211134"
+        },
+        {
+          "source": "medias/voix_A_partie3.wav",
+          "duration": 4.6,
+          "start": 17.05,
+          "in_point": 0.0,
+          "name": "voix_A_partie3",
+          "gain_db": 0.0,
+          "fade_in": 0.0,
+          "fade_out": 0.3,
+          "fade_curve": "equal_power",
+          "loop": false,
+          "loop_end": null,
+          "loop_crossfade": 0.05,
+          "loop_offset": 0.0,
+          "muted": false,
+          "source_duration": 6.0,
+          "id": "clip_c581b828"
+        }
+      ]
+    },
+    {
+      "id": "track_dc8e0656",
+      "name": "Voix secondaire (B)",
+      "kind": "voix_secondaire",
+      "volume_db": 0.0,
+      "pan": 0.25,
+      "mute": false,
+      "solo": false,
+      "duck": null,
+      "clips": [
+        {
+          "source": "medias/voix_B_partie1.wav",
+          "duration": 4.8,
+          "start": 11.950000000000001,
+          "in_point": 0.0,
+          "name": "voix_B_partie1",
+          "gain_db": 0.0,
+          "fade_in": 0.0,
+          "fade_out": 0.0,
+          "fade_curve": "equal_power",
+          "loop": false,
+          "loop_end": null,
+          "loop_crossfade": 0.05,
+          "loop_offset": 0.0,
+          "muted": false,
+          "source_duration": 4.8,
+          "id": "clip_391abd70"
+        },
+        {
+          "source": "medias/voix_B_partie2.wav",
+          "duration": 3.6,
+          "start": 22.0,
+          "in_point": 0.0,
+          "name": "voix_B_partie2",
+          "gain_db": 0.0,
+          "fade_in": 0.0,
+          "fade_out": 0.0,
+          "fade_curve": "equal_power",
+          "loop": false,
+          "loop_end": null,
+          "loop_crossfade": 0.05,
+          "loop_offset": 0.0,
+          "muted": false,
+          "source_duration": 3.6,
+          "id": "clip_60ba892d"
+        }
+      ]
+    },
+    {
+      "id": "track_29ab4196",
+      "name": "Musique",
+      "kind": "musique",
+      "volume_db": -9.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "duck": null,
+      "clips": [
+        {
+          "source": "medias/musique_boucle.wav",
+          "duration": 28.1,
+          "start": 0.0,
+          "in_point": 0.0,
+          "name": "musique_boucle",
+          "gain_db": 0.0,
+          "fade_in": 1.5,
+          "fade_out": 3.0,
+          "fade_curve": "equal_power",
+          "loop": true,
+          "loop_end": 8.0,
+          "loop_crossfade": 0.08,
+          "loop_offset": 0.0,
+          "muted": false,
+          "source_duration": 8.0,
+          "id": "clip_71dc6005"
+        }
+      ]
+    },
+    {
+      "id": "track_fea1a319",
+      "name": "Ambiance",
+      "kind": "ambiance",
+      "volume_db": -22.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "duck": null,
+      "clips": [
+        {
+          "source": "medias/ambiance_pluie.wav",
+          "duration": 28.1,
+          "start": 0.0,
+          "in_point": 0.0,
+          "name": "ambiance_pluie",
+          "gain_db": 0.0,
+          "fade_in": 2.0,
+          "fade_out": 3.0,
+          "fade_curve": "equal_power",
+          "loop": true,
+          "loop_end": 6.0,
+          "loop_crossfade": 0.08,
+          "loop_offset": 0.0,
+          "muted": false,
+          "source_duration": 6.0,
+          "id": "clip_faccc6b9"
+        }
+      ]
+    }
+  ]
+}
