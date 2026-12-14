@@ -281,14 +281,15 @@ class AudioPlayer(QObject):
         self._pcm = to_device_pcm(data, self._sr, fmt)
         self._written = 0
         self._sink = QAudioSink(dev, fmt, self)
-        # tampon interne d'environ 200 ms : réactif à la pause sans risque de coupure
-        self._sink.setBufferSize(max(4096, int(fmt.bytesForDuration(200_000))))
+        # Taille du tampon laissée à Qt : imposer une taille fait refuser l'ouverture
+        # par certaines sorties Windows avec le moteur FFmpeg de Qt 6 (vérifié sur
+        # un casque Bluetooth et une carte Realtek).
         self._sink.stateChanged.connect(self._on_qt_state)
         self._io = self._sink.start()
         if self._io is None or self._sink.error() != QAudio.Error.NoError:
             raise RuntimeError(
                 f"La sortie audio « {dev.description()} » refuse la lecture "
-                f"({fmt.sampleRate()} Hz, {fmt.channelCount()} canaux)."
+                f"({fmt.sampleRate()} Hz, {fmt.channelCount()} canaux, code Qt : {self._sink.error().name})."
             )
         self._device = dev
         self._started_at = time.monotonic()

@@ -151,12 +151,13 @@ class FauxSink(QObject):
 
     def __init__(self, dev, fmt, parent=None):
         super().__init__(parent)
-        self.dev, self.fmt, self.libre, self.arrete, self.joue = dev, fmt, 0, False, 0
+        self.dev, self.fmt, self.arrete, self.joue = dev, fmt, False, 0
+        self.taille = int(fmt.bytesForDuration(250_000))     # tampon choisi par Qt : environ 250 ms
+        self.libre = self.taille
         FauxSink.instances.append(self)
 
     def setBufferSize(self, n):
-        self.taille = n
-        self.libre = n
+        raise AssertionError("le lecteur ne doit pas imposer la taille du tampon (refusé par Windows)")
 
     def start(self, *args):
         assert not args, "le lecteur doit utiliser le mode push (start() sans argument)"
@@ -221,7 +222,7 @@ def test_lecture_pousse_tout_le_son_par_morceaux_puis_s_arrete(lecteur):
         lecteur._feed()
         tours += 1
     assert bytes(sink.flux.recu) == attendu             # tout le son, dans l'ordre, sans trou
-    assert tours >= 4                                   # environ 200 ms par envoi : 5 envois pour 1 s
+    assert tours >= 3                                   # environ 250 ms par envoi : 4 envois pour 1 s
 
     sink.stateChanged.emit(QAudio.State.IdleState)       # la carte son a fini de jouer
     QCoreApplication.processEvents()
