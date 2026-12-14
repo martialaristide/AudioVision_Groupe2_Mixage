@@ -7,8 +7,9 @@ Le groupe 3 n'a pas besoin de cette fenêtre : il intègre directement le widget
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
 
 from .. import __version__
@@ -17,9 +18,26 @@ from .editor import MixerEditor
 from .theme import STYLESHEET
 
 
+def _application_icon() -> QIcon:
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setBrush(QColor("#202630"))
+    painter.setPen(QPen(QColor("#3A5968"), 2))
+    painter.drawRoundedRect(3, 3, 58, 58, 14, 14)
+    for x, height in ((13, 12), (21, 24), (29, 34), (37, 20), (45, 28), (53, 14)):
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#8FD5E8" if x != 37 else "#FF7185"))
+        painter.drawRoundedRect(x, 32 - height // 2, 4, height, 2, 2)
+    painter.end()
+    return QIcon(pixmap)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, project_path: str | None = None):
         super().__init__()
+        self.setWindowIcon(_application_icon())
         self.editor = MixerEditor(self)
         self.setCentralWidget(self.editor)
         self.resize(1440, 820)
@@ -85,8 +103,7 @@ def run_gui(project_path: str | None = None) -> int:
     app.setApplicationName("AudioVision Studio — Mixage")
     app.setStyle("Fusion")
     app.setStyleSheet(STYLESHEET)
-    if project_path and not Path(project_path).exists():
-        project_path = None
+    app.setWindowIcon(_application_icon())
     w = MainWindow(project_path)
     w.show()
     return app.exec()

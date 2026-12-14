@@ -24,6 +24,27 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
+def test_lancement_transmet_un_projet_absent_pour_afficher_erreur(monkeypatch, app, tmp_path):
+    from module_mixage.gui import app as app_module
+
+    opened = []
+
+    class FakeWindow:
+        def __init__(self, project_path):
+            opened.append(project_path)
+
+        def show(self):
+            pass
+
+    monkeypatch.setattr(app_module, "MainWindow", FakeWindow)
+    monkeypatch.setattr(app_module, "setup_logging", lambda: None)
+    monkeypatch.setattr(QApplication, "exec", lambda self: 0)
+    missing = str(tmp_path / "absent.avproj")
+
+    assert app_module.run_gui(missing) == 0
+    assert opened == [missing]
+
+
 def _wait(app, cond, timeout=20):
     t0 = time.time()
     while not cond() and time.time() - t0 < timeout:

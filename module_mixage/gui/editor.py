@@ -18,8 +18,8 @@ from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMenu, QMessageBox,
-    QProgressBar, QPushButton, QScrollArea, QSlider, QSplitter, QTabWidget, QToolBar, QToolButton,
-    QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QScrollArea, QSlider, QSplitter, QStyle, QSizePolicy, QTabWidget,
+    QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .. import api
@@ -96,6 +96,7 @@ class MixerEditor(QWidget):
             a.setShortcut(QKeySequence(shortcut))
             a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         a.setToolTip(f"{tip or text}" + (f"  ({QKeySequence(shortcut).toString()})" if shortcut else ""))
+        a.setStatusTip(tip or text)
         a.setCheckable(checkable)
         a.triggered.connect(slot)
         self.addAction(a)
@@ -132,10 +133,33 @@ class MixerEditor(QWidget):
         A("zoom_in", "Zoom +", lambda: self.zoom(1.5), "Ctrl++")
         A("zoom_out", "Zoom −", lambda: self.zoom(1 / 1.5), "Ctrl+-")
         A("zoom_fit", "Ajuster", self.zoom_fit, "Ctrl+0", "Afficher tout le projet")
+        icons = {
+            "new": QStyle.StandardPixmap.SP_FileIcon,
+            "open": QStyle.StandardPixmap.SP_DialogOpenButton,
+            "save": QStyle.StandardPixmap.SP_DialogSaveButton,
+            "import": QStyle.StandardPixmap.SP_ArrowDown,
+            "import_g1": QStyle.StandardPixmap.SP_DirOpenIcon,
+            "export": QStyle.StandardPixmap.SP_DialogSaveButton,
+            "undo": QStyle.StandardPixmap.SP_ArrowBack,
+            "redo": QStyle.StandardPixmap.SP_ArrowForward,
+            "split": QStyle.StandardPixmap.SP_ArrowRight,
+            "delete": QStyle.StandardPixmap.SP_TrashIcon,
+            "ripple": QStyle.StandardPixmap.SP_TrashIcon,
+            "duplicate": QStyle.StandardPixmap.SP_FileDialogNewFolder,
+            "assemble": QStyle.StandardPixmap.SP_DialogApplyButton,
+            "crossfade": QStyle.StandardPixmap.SP_DialogApplyButton,
+            "loop": QStyle.StandardPixmap.SP_BrowserReload,
+        }
+        for key, pixmap in icons.items():
+            self.acts[key].setIcon(self.style().standardIcon(pixmap))
 
     def _build_ui(self):
         tb = QToolBar()
+        tb.setObjectName("mainToolbar")
         tb.setIconSize(QSize(16, 16))
+        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        tb.setMovable(False)
+        tb.setFloatable(False)
         for k in ("new", "open", "save"):
             tb.addAction(self.acts[k])
         tb.addSeparator()
@@ -143,6 +167,7 @@ class MixerEditor(QWidget):
             tb.addAction(self.acts[k])
         add_btn = QToolButton()
         add_btn.setText("+ Piste")
+        add_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_FileDialogNewFolder))
         add_btn.setToolTip("Ajouter une piste")
         add_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         m = QMenu(add_btn)
@@ -157,7 +182,18 @@ class MixerEditor(QWidget):
         for k in ("split", "delete", "duplicate", "assemble", "crossfade", "loop"):
             tb.addAction(self.acts[k])
         tb.addSeparator()
-        tb.addAction(self.acts["export"])
+        export_button = QToolButton()
+        export_button.setObjectName("primaryToolButton")
+        export_button.setDefaultAction(self.acts["export"])
+        export_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        tb.addWidget(export_button)
+        for key in (
+            "new", "open", "save", "import_g1", "undo", "redo", "split", "delete",
+            "duplicate", "assemble", "crossfade", "loop",
+        ):
+            button = tb.widgetForAction(self.acts[key])
+            if isinstance(button, QToolButton):
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
 
         # --- zone timeline
         corner = QLabel("  Pistes")
@@ -170,6 +206,8 @@ class MixerEditor(QWidget):
         self.tl_scroll = QScrollArea()
         self.tl_scroll.setWidget(self.canvas)
         self.tl_scroll.setWidgetResizable(False)
+        self.tl_scroll.setMinimumWidth(0)
+        self.tl_scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.tl_scroll.viewport().installEventFilter(self)
         self.headers = TrackHeaderColumn(self)
         self.hd_scroll = QScrollArea()
@@ -189,29 +227,52 @@ class MixerEditor(QWidget):
         grid.addWidget(self.tl_scroll, 1, 1)
 
         # --- transport
-        self.btn_home = QPushButton("⏮")
+        self.btn_home = QPushButton()
+        self.btn_home.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaSkipBackward))
+        self.btn_home.setToolTip("Revenir au début (Origine)")
+        self.btn_home.setAccessibleName("Revenir au début")
+        self.btn_home.setFixedWidth(40)
         self.btn_home.clicked.connect(self.go_start)
-        self.btn_play = QPushButton("▶  Lecture")
+        self.btn_play = QPushButton("Lecture")
+        self.btn_play.setObjectName("playButton")
+        self.btn_play.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
+        self.btn_play.setToolTip("Lire ou mettre en pause (Espace)")
+        self.btn_play.setAccessibleName("Lecture")
         self.btn_play.setMinimumWidth(110)
         self.btn_play.clicked.connect(self.play_pause)
-        self.btn_pause = QPushButton("⏸  Pause")
+        self.btn_pause = QPushButton()
+        self.btn_pause.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPause))
+        self.btn_pause.setToolTip("Mettre en pause")
+        self.btn_pause.setAccessibleName("Pause")
+        self.btn_pause.setFixedWidth(40)
         self.btn_pause.clicked.connect(self.pause)
-        self.btn_stop = QPushButton("■  Arrêt")
+        self.btn_stop = QPushButton()
+        self.btn_stop.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaStop))
+        self.btn_stop.setToolTip("Arrêter la lecture")
+        self.btn_stop.setAccessibleName("Arrêt")
+        self.btn_stop.setFixedWidth(40)
         self.btn_stop.clicked.connect(self.stop)
+        for button in (self.btn_home, self.btn_play, self.btn_pause, self.btn_stop):
+            button.setIconSize(QSize(18, 18))
+            button.setMinimumHeight(36)
         self.time_label = QLabel()
         self.time_label.setObjectName("timeLabel")
+        self.time_label.setFixedWidth(270)
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
         self.zoom_slider.setRange(5, 2000)
-        self.zoom_slider.setFixedWidth(160)
+        self.zoom_slider.setFixedWidth(120)
         self.zoom_slider.setToolTip("Zoom (pixels par seconde) — Ctrl + molette sur la timeline")
         self.zoom_slider.valueChanged.connect(lambda v: self.set_zoom(float(v)))
         self.snap_box = QCheckBox("Aimantation")
+        self.snap_box.setFixedWidth(130)
         self.snap_box.setChecked(True)
         self.snap_box.setToolTip("Coller les clips aux bords des autres clips et à la tête de lecture")
         self.snap_box.toggled.connect(lambda v: setattr(self, "snap_enabled", v))
         fit = QPushButton("Tout afficher")
+        fit.setFixedWidth(120)
         fit.clicked.connect(self.zoom_fit)
         tr = QHBoxLayout()
+        tr.setSpacing(6)
         for w in (self.btn_home, self.btn_play, self.btn_pause, self.btn_stop):
             tr.addWidget(w)
         tr.addSpacing(12)
@@ -234,8 +295,10 @@ class MixerEditor(QWidget):
         self.tabs = QTabWidget()
         self.tabs.addTab(self.clip_panel, "Clip")
         self.tabs.addTab(self.mix_panel, "Mixage")
+        self.tabs.setDocumentMode(True)
         self.tabs.setMinimumWidth(300)
         split = QSplitter()
+        split.setHandleWidth(5)
         split.addWidget(left)
         split.addWidget(self.tabs)
         split.setStretchFactor(0, 1)
@@ -243,6 +306,7 @@ class MixerEditor(QWidget):
 
         # --- état
         self.status = QLabel("Prêt")
+        self.status.setObjectName("statusMessage")
         self.progress = QProgressBar()
         self.progress.setRange(0, 1000)
         self.progress.setFixedWidth(220)
@@ -295,7 +359,7 @@ class MixerEditor(QWidget):
         self.acts["undo"].setToolTip(f"Annuler : {self._undo[-1][0]}" if self._undo else "Annuler")
 
     def _update_time(self):
-        self.time_label.setText(f"{fmt_time(self.playhead)} / {fmt_time(self.project.duration)}")
+        self.time_label.setText(f"{fmt_time(self.playhead)}/{fmt_time(self.project.duration)}")
 
     def message(self, text: str, error: bool = False):
         self.status.setText(text)

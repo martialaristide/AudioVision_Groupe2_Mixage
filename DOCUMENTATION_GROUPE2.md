@@ -175,7 +175,7 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 python scripts/generate_demo.py     # médias et projet de démonstration
 python -m module_mixage gui demo/projet_demo.avproj
-python -m pytest                     # 44 tests
+python -m pytest                     # 45 tests
 ```
 
 ### 4.4 Commandes disponibles
@@ -320,7 +320,7 @@ AudioVision_Groupe2_Mixage/
 ├── scripts/
 │   ├── generate_demo.py         ← médias synthétiques, projet et exports de démo
 │   └── run_test_procedure.py    ← procédure de test et rapport
-├── tests/                       ← 44 tests pytest et RESULTATS_TESTS.md
+├── tests/                       ← 45 tests pytest et RESULTATS_TESTS.md
 ├── demo/                        ← médias, manifeste simulé du groupe 1, projet, exports
 ├── docs/                        ← captures d'écran
 └── third_party/                 ← emplacement facultatif de ffmpeg.exe
@@ -509,7 +509,7 @@ Le plafond par défaut est de **−1 dBFS** : cette marge absorbe les légers d�
 | **imageio-ffmpeg** | 0.5 | Fournit un exécutable FFmpeg installé par pip | Évite une installation manuelle sur les PC de l'école ; utilisé seulement si FFmpeg n'est pas déjà présent |
 | **JSON** (bibliothèque standard) | — | Fichier projet `.avproj` et manifestes d'échange | Lisible, versionnable, facile à produire pour les autres groupes |
 | **logging** (bibliothèque standard) | — | Journal tournant (2 Mo × 3) dans `%LOCALAPPDATA%\AudioVision\logs` | Exigence « journalisation des opérations » |
-| **pytest** | 8 | 44 tests automatiques, y compris l'interface en mode sans écran (`QT_QPA_PLATFORM=offscreen`) | Standard Python, rapports JUnit exploités par la procédure de test |
+| **pytest** | 8 | 45 tests automatiques, y compris l'interface en mode sans écran (`QT_QPA_PLATFORM=offscreen`) | Standard Python, rapports JUnit exploités par la procédure de test |
 | **sounddevice** (facultatif) | — | Repli pour la pré-écoute si Qt Multimedia n'a pas de sortie audio | Robustesse sur certaines configurations |
 
 ### 9.2 Alternatives étudiées et écartées
@@ -695,7 +695,7 @@ La pré-écoute n'est recalculée que si le projet a changé (cache indexé par 
 python scripts/run_test_procedure.py      # Windows : tester_windows.bat
 ```
 
-La procédure lance les 44 tests pytest (y compris l'interface en mode sans écran), régénère la démonstration, mesure les exports et écrit **`tests/RESULTATS_TESTS.md`**.
+La procédure lance les 45 tests pytest (y compris l'interface en mode sans écran), régénère la démonstration, mesure les exports et écrit **`tests/RESULTATS_TESTS.md`**.
 
 ### 12.2 Les cinq tests du cahier des charges (§5.4)
 
@@ -708,14 +708,14 @@ La procédure lance les 44 tests pytest (y compris l'interface en mode sans écr
 | 4 | Fondus sans clic | Indicateur de clic : dérivée seconde maximale. Une coupe brute donne > 20 fois la valeur d'une sinusoïde. Avec l'anti-clic, le fondu enchaîné et les fondus, on reste ≤ 2,5 fois cette valeur. Les 4 courbes sont monotones | ✅ |
 | 5 | Durée exportée et absence de saturation | 3 pistes à 0,9 de crête (somme d'environ 2,7, qui saturerait). Le WAV fait exactement 3,25 s (156 000 échantillons), crête ≤ −1 dBFS ; le MP3 dure 3,25 s ± 60 ms sans saturation ; manifeste valide | ✅ |
 
-### 12.3 Autres tests (29)
+### 12.3 Autres tests (30)
 
 - **Montage** : une coupe ne modifie pas le son (y compris sur un clip bouclé) ; déplacer, dupliquer, supprimer en refermant ; raccourcissement limité par le fichier ; solo, muet, panoramique.
 - **Fichiers** : rééchantillonnage 22 050 → 48 000 Hz et mono → stéréo ; import MP3 ; projet aux chemins relatifs toujours valide après déplacement du dossier ; projet corrompu ; originaux jamais modifiés (empreinte SHA-256) ; pas d'écrasement ; messages d'erreur ; annulation du rendu.
 - **Intégration** : manifeste du groupe 1, 4 formes d'entrée acceptées, incohérences signalées, contrats invalides, parcours complet groupe 1 → groupe 3, ligne de commande (codes de retour), `module_info`.
-- **Interface** (QTest, sans écran) : import bout à bout, déplacement d'un clip vers une autre piste à la souris puis annulation, réglage d'un fondu par la poignée, coupe et assemblage, export depuis l'interface, ajout et suppression de pistes.
+- **Interface** (QTest, sans écran) : import bout à bout, déplacement d'un clip vers une autre piste à la souris puis annulation, réglage d'un fondu par la poignée, coupe et assemblage, export depuis l'interface, ajout et suppression de pistes, transmission d'un projet absent au démarrage pour afficher l'erreur.
 
-**Résultat : 44 / 44 tests réussis** (voir `tests/RESULTATS_TESTS.md`).
+**Résultat : 45 / 45 tests réussis** (voir `tests/RESULTATS_TESTS.md`).
 
 ### 12.4 Vérifications à l'écoute
 

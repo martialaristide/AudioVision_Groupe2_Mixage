@@ -38,7 +38,7 @@ python -m module_mixage info fichier.wav
 ## Tests
 
 ```bash
-python -m pytest                          # 44 tests (interface comprise, en mode sans écran)
+python -m pytest                          # 45 tests (interface comprise, en mode sans écran)
 python scripts/run_test_procedure.py      # tests + mesures -> tests/RESULTATS_TESTS.md
 ```
 
