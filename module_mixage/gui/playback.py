@@ -5,6 +5,11 @@ l'on entend est exactement ce qui sera exporté), puis le tampon est joué :
 
 - moteur principal : ``QAudioSink`` (Qt Multimedia, inclus dans PySide6) ;
 - repli : ``sounddevice`` (PortAudio) s'il est installé.
+
+Le format de lecture est **négocié avec la carte son** (:func:`choose_format`) :
+beaucoup de sorties Windows n'acceptent que leur propre format (par exemple
+44,1 kHz en flottant). Le tampon est alors converti (:func:`to_device_pcm`)
+pour la pré-écoute seulement ; le projet et l'export ne changent pas.
 """
 
 from __future__ import annotations
@@ -27,6 +32,65 @@ try:  # pragma: no cover
     import sounddevice as _sd
 except Exception:  # pragma: no cover
     _sd = None
+
+
+# ---------------------------------------------------------------------- format de sortie
+
+def _sample_formats():
+    """Formats d'échantillon gérés, du plus souhaitable au moins souhaitable."""
+    sf = QAudioFormat.SampleFormat
+    return (sf.Int16, sf.Float, sf.Int32, sf.UInt8)
+
+
+def choose_format(device, sample_rate: int, channels: int):
+    """Choisit un format accepté par ``device`` (``QAudioDevice``).
+
+    1. le format du projet (fréquence et canaux) en entiers 16 bits ;
+    2. le format du projet avec un autre type d'échantillon ;
+    3. le format préféré de la carte son (fréquence, canaux et type) ;
+    4. à défaut, le format du projet (la lecture signalera alors l'erreur).
+    """
+    for sample_format in _sample_formats():
+        fmt = QAudioFormat()
+        fmt.setSampleRate(int(sample_rate))
+        fmt.setChannelCount(int(channels))
+        fmt.setSampleFormat(sample_format)
+        if device.isFormatSupported(fmt):
+            return fmt
+    pref = device.preferredFormat()
+    if pref.isValid() and pref.sampleFormat() in _sample_formats():
+        log.info("Pré-écoute au format de la carte son : %d Hz, %d canaux, %s",
+                 pref.sampleRate(), pref.channelCount(), pref.sampleFormat().name)
+        return pref
+    fmt = QAudioFormat()
+    fmt.setSampleRate(int(sample_rate))
+    fmt.setChannelCount(int(channels))
+    fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+    return fmt
+
+
+def to_device_pcm(data: np.ndarray, sample_rate: int, fmt) -> bytes:
+    """Convertit ``data[n, ch]`` (float32) au format ``fmt`` et renvoie les octets PCM entrelacés."""
+    from ..core.audio_io import convert_channels, resample
+
+    out_ch = fmt.channelCount()
+    x = resample(np.asarray(data, dtype=np.float32), int(sample_rate), fmt.sampleRate())
+    if out_ch <= 2:
+        x = convert_channels(x, out_ch)
+    else:  # sortie multicanal (5.1, 7.1) : stéréo sur avant gauche / avant droit, le reste en silence
+        st = convert_channels(x, 2)
+        x = np.zeros((st.shape[0], out_ch), dtype=np.float32)
+        x[:, :2] = st
+    x = np.clip(x, -1.0, 1.0)
+    sf = QAudioFormat.SampleFormat
+    kind = fmt.sampleFormat()
+    if kind == sf.Float:
+        return x.astype("<f4").tobytes()
+    if kind == sf.Int32:
+        return (x.astype(np.float64) * 2147483647.0).astype("<i4").tobytes()
+    if kind == sf.UInt8:
+        return (x * 127.0 + 128.0).round().astype(np.uint8).tobytes()
+    return (x * 32767.0).astype("<i2").tobytes()
 
 
 class AudioPlayer(QObject):
@@ -88,32 +152,37 @@ class AudioPlayer(QObject):
             return
         self._offset = s / self._sr
         data = audio[s:]
-        if HAVE_QTMM and not QMediaDevices.defaultAudioOutput().isNull():
-            self._play_qt(data)
-        elif _sd is not None:
-            self._play_sd(data)
-        else:
-            self.error.emit("Aucune sortie audio disponible pour la pré-écoute.")
+        try:
+            if HAVE_QTMM and not QMediaDevices.defaultAudioOutput().isNull():
+                self._play_qt(data)
+            elif _sd is not None:
+                self._play_sd(data)
+            else:
+                self.error.emit("Aucune sortie audio disponible pour la pré-écoute.")
+                return
+        except Exception as exc:  # carte son absente, occupée ou format refusé
+            log.warning("Pré-écoute impossible : %s", exc)
+            self.stop(emit=False)
+            self.error.emit(f"Pré-écoute impossible : {exc} Vérifiez la sortie audio de Windows.")
             return
         self._set_state("playing")
         self._timer.start()
 
     def _play_qt(self, data: np.ndarray) -> None:
-        fmt = QAudioFormat()
-        fmt.setSampleRate(self._sr)
-        fmt.setChannelCount(self._ch)
-        fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
         dev = QMediaDevices.defaultAudioOutput()
-        if not dev.isFormatSupported(fmt):
-            log.warning("Format %d Hz/%d canaux non supporté par la sortie, tentative quand même", self._sr, self._ch)
-        pcm = (np.clip(data, -1, 1) * 32767).astype("<i2").tobytes()
-        self._bytes = QByteArray(pcm)
+        fmt = choose_format(dev, self._sr, self._ch)
+        self._bytes = QByteArray(to_device_pcm(data, self._sr, fmt))
         self._buffer = QBuffer(self)
         self._buffer.setData(self._bytes)
         self._buffer.open(QIODevice.OpenModeFlag.ReadOnly)
         self._sink = QAudioSink(dev, fmt, self)
         self._sink.stateChanged.connect(self._on_qt_state)
         self._sink.start(self._buffer)
+        if self._sink.error() != QAudio.Error.NoError:
+            raise RuntimeError(
+                f"La sortie audio « {dev.description()} » refuse la lecture "
+                f"({fmt.sampleRate()} Hz, {fmt.channelCount()} canaux)."
+            )
 
     def _play_sd(self, data: np.ndarray) -> None:  # pragma: no cover - dépend du matériel
         self._data = data
@@ -121,7 +190,13 @@ class AudioPlayer(QObject):
         self._sd_t0 = time.monotonic()
 
     def _on_qt_state(self, st) -> None:
-        if st == QAudio.State.IdleState and self._state == "playing":
+        if self._sink is None:
+            return
+        if st == QAudio.State.StoppedState and self._sink.error() not in (QAudio.Error.NoError, QAudio.Error.UnderrunError):
+            log.warning("Sortie audio arrêtée : %s", self._sink.error())
+            self.stop()
+            self.error.emit("La lecture s'est arrêtée : la sortie audio est occupée ou a été débranchée.")
+        elif st == QAudio.State.IdleState and self._state == "playing":
             self.stop()
 
     def pause(self) -> None:
@@ -157,8 +232,9 @@ class AudioPlayer(QObject):
             self._sink.deleteLater()
             self._sink = None
         if self._buffer is not None:
-            self._buffer.close()
-            self._buffer = None
+            buf, self._buffer = self._buffer, None
+            buf.close()
+            buf.deleteLater()
         if _sd is not None and self._data is not None:  # pragma: no cover
             _sd.stop()
         self._data = None
