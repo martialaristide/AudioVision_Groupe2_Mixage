@@ -98,12 +98,62 @@ def to_device_pcm(data: np.ndarray, sample_rate: int, fmt) -> bytes:
     return (x * 32767.0).astype("<i2").tobytes()
 
 
+# ---------------------------------------------------------------------- choix de la sortie
+
+#: Mots qui désignent le profil « appel » d'un casque Bluetooth (HFP) : 8 ou 16 kHz
+#: mono, et souvent muet tant qu'aucune communication n'est ouverte.
+_MAINS_LIBRES = ("hands-free", "handsfree", "mains libres", "mains-libres", "ag audio")
+
+
+def is_hands_free(description: str) -> bool:
+    d = description.lower()
+    return any(m in d for m in _MAINS_LIBRES)
+
+
+def _nom_appareil(description: str) -> str:
+    """« Casque (MB-TM67 Hands-Free AG Audio) » -> « mb-tm67 »."""
+    inner = description.split("(", 1)[1] if "(" in description else description
+    mots = inner.replace(")", " ").split()
+    return mots[0].lower() if mots else ""
+
+
+def output_candidates(default, outputs) -> list:
+    """Sorties à essayer, dans l'ordre.
+
+    - la sortie par défaut de Windows en premier, **sauf** si c'est le profil
+      mains libres d'un casque Bluetooth : on essaie alors d'abord le profil
+      stéréo du même casque, puis les autres sorties ;
+    - les profils mains libres passent toujours en dernier.
+    """
+    tous = [d for d in ([default] if default is not None and not default.isNull() else []) + list(outputs)
+            if not d.isNull()]
+    uniques, vus = [], set()
+    for d in tous:  # sans doublon, en gardant l'ordre (la sortie par défaut reste en tête)
+        if bytes(d.id()) not in vus:
+            vus.add(bytes(d.id()))
+            uniques.append(d)
+    if not uniques:
+        return []
+    defaut = uniques[0] if default is not None and not default.isNull() else None
+    normales = [d for d in uniques if not is_hands_free(d.description())]
+    appels = [d for d in uniques if is_hands_free(d.description())]
+    if defaut is not None and not is_hands_free(defaut.description()):
+        return [defaut] + [d for d in normales if d is not defaut] + appels
+    nom = _nom_appareil(defaut.description()) if defaut is not None else ""
+    meme_casque = [d for d in normales if nom and _nom_appareil(d.description()) == nom]
+    return meme_casque + [d for d in normales if d not in meme_casque] + appels
+
+
 class AudioPlayer(QObject):
     """Lecteur d'un tampon float32 ``(n, canaux)`` avec position courante."""
 
     positionChanged = Signal(float)   # secondes
     stateChanged = Signal(str)        # "playing" | "paused" | "stopped"
     error = Signal(str)
+    notice = Signal(str)              # information (changement de sortie audio, etc.)
+
+    #: Délai (s) au-delà duquel une sortie qui n'a encore rien joué est jugée muette.
+    SILENT_TIMEOUT = 2.5   # un casque Bluetooth en veille peut mettre plus d'une seconde à démarrer
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -111,6 +161,11 @@ class AudioPlayer(QObject):
         self._io = None                  # QIODevice renvoyé par QAudioSink.start() (mode push)
         self._pcm = b""                  # tampon converti au format de la carte son
         self._written = 0                # octets déjà envoyés à la carte son
+        self._audio: np.ndarray | None = None   # mixage complet (pour changer de sortie en cours de route)
+        self._candidates: list = []      # sorties audio restant à essayer
+        self._device = None              # sortie audio en cours
+        self._good_id: bytes | None = None      # dernière sortie qui a réellement joué
+        self._started_at = 0.0
         self._sr = 48000
         self._ch = 2
         self._offset = 0.0               # position (s) de début de lecture du tampon
@@ -155,21 +210,24 @@ class AudioPlayer(QObject):
     def play(self, audio: np.ndarray, sample_rate: int, start: float = 0.0) -> None:
         self.stop(emit=False)
         self._sr, self._ch = int(sample_rate), int(audio.shape[1])
+        if audio.shape[0] == 0:
+            self.error.emit("Le projet est vide : rien à écouter.")
+            return
         s = int(max(0.0, start) * self._sr)
         if s >= audio.shape[0]:
-            self.error.emit("La tête de lecture est après la fin du projet.")
-            return
+            s = 0  # tête de lecture à la fin : on repart du début, comme tout lecteur
         self._offset = s / self._sr
+        self._audio = audio
         data = audio[s:]
         try:
-            if HAVE_QTMM and not QMediaDevices.defaultAudioOutput().isNull():
-                self._play_qt(data)
+            if HAVE_QTMM and self._prepare_candidates():
+                self._start_next_device(data)
             elif _sd is not None:
                 self._play_sd(data)
             else:
                 self.error.emit("Aucune sortie audio disponible pour la pré-écoute.")
                 return
-        except Exception as exc:  # carte son absente, occupée ou format refusé
+        except Exception as exc:  # aucune sortie n'a accepté la lecture
             log.warning("Pré-écoute impossible : %s", exc)
             self.stop(emit=False)
             self.error.emit(f"Pré-écoute impossible : {exc} Vérifiez la sortie audio de Windows.")
@@ -177,8 +235,48 @@ class AudioPlayer(QObject):
         self._set_state("playing")
         self._timer.start()
 
-    def _play_qt(self, data: np.ndarray) -> None:
-        dev = QMediaDevices.defaultAudioOutput()
+    def _prepare_candidates(self) -> bool:
+        cands = output_candidates(QMediaDevices.defaultAudioOutput(), QMediaDevices.audioOutputs())
+        if self._good_id is not None:  # la sortie qui a marché la dernière fois passe devant
+            cands.sort(key=lambda d: bytes(d.id()) != self._good_id)
+        self._candidates = cands
+        return bool(cands)
+
+    def _start_next_device(self, data: np.ndarray) -> None:
+        """Démarre sur la première sortie qui accepte ; lève RuntimeError si aucune."""
+        refus = []
+        while self._candidates:
+            dev = self._candidates.pop(0)
+            try:
+                self._play_qt(data, dev)
+                return
+            except RuntimeError as exc:
+                refus.append(str(exc))
+                log.warning("%s", exc)
+                self._release_sink()
+        raise RuntimeError(refus[-1] if refus else "Aucune sortie audio disponible.")
+
+    def _switch_device(self, raison: str) -> None:
+        """La sortie en cours ne joue pas : reprise à la même position sur la suivante."""
+        ancien = self._device.description() if self._device is not None else "?"
+        pos = self.position()
+        self._release_sink()
+        if self._audio is None or not self._candidates:
+            self.stop()
+            self.error.emit(f"La lecture s'est arrêtée : la sortie « {ancien} » {raison}. "
+                            "Choisissez une autre sortie dans les paramètres du son de Windows.")
+            return
+        self._offset = pos
+        s = min(int(pos * self._sr), self._audio.shape[0] - 1)
+        try:
+            self._start_next_device(self._audio[s:])
+        except RuntimeError as exc:
+            self.stop()
+            self.error.emit(f"Pré-écoute impossible : {exc}")
+            return
+        self.notice.emit(f"La sortie « {ancien} » {raison} : lecture sur « {self._device.description()} ».")
+
+    def _play_qt(self, data: np.ndarray, dev) -> None:
         fmt = choose_format(dev, self._sr, self._ch)
         self._pcm = to_device_pcm(data, self._sr, fmt)
         self._written = 0
@@ -192,6 +290,9 @@ class AudioPlayer(QObject):
                 f"La sortie audio « {dev.description()} » refuse la lecture "
                 f"({fmt.sampleRate()} Hz, {fmt.channelCount()} canaux)."
             )
+        self._device = dev
+        self._started_at = time.monotonic()
+        log.info("Pré-écoute sur « %s » (%s Hz, %s canaux)", dev.description(), fmt.sampleRate(), fmt.channelCount())
         self._feed()
         self._feeder.start()
 
@@ -223,8 +324,7 @@ class AudioPlayer(QObject):
             return
         if st == QAudio.State.StoppedState and self._sink.error() not in (QAudio.Error.NoError, QAudio.Error.UnderrunError):
             log.warning("Sortie audio arrêtée : %s", self._sink.error())
-            self.stop()
-            self.error.emit("La lecture s'est arrêtée : la sortie audio est occupée ou a été débranchée.")
+            self._switch_device("ne répond pas")
         elif st == QAudio.State.IdleState and self._state == "playing" and self.finished_sending:
             self.stop()  # tout a été joué ; un « Idle » avant la fin n'est qu'un manque de données passager
 
@@ -250,9 +350,7 @@ class AudioPlayer(QObject):
             self._sd_t0 = time.monotonic() - self._sd_paused_at
         self._set_state("playing")
 
-    def stop(self, emit: bool = True) -> None:
-        pos = self.position()
-        self._timer.stop()
+    def _release_sink(self) -> None:
         self._feeder.stop()
         if self._sink is not None:
             sink, self._sink = self._sink, None
@@ -262,6 +360,13 @@ class AudioPlayer(QObject):
                 pass
             sink.stop()          # en mode push, Qt possède le QIODevice : rien d'autre à fermer
             sink.deleteLater()
+
+    def stop(self, emit: bool = True) -> None:
+        pos = self.position()
+        self._timer.stop()
+        self._release_sink()
+        self._device = None
+        self._candidates = []
         self._io = None
         self._pcm = b""
         self._written = 0
@@ -280,4 +385,11 @@ class AudioPlayer(QObject):
         self.stateChanged.emit(s)
 
     def _tick(self) -> None:
+        if (self._state == "playing" and self._sink is not None and self._written > 0
+                and self._sink.processedUSecs() == 0
+                and time.monotonic() - self._started_at > self.SILENT_TIMEOUT):
+            self._switch_device("ne joue aucun son")
+            return
+        if self._sink is not None and self._device is not None and self._sink.processedUSecs() > 0:
+            self._good_id = bytes(self._device.id())
         self.positionChanged.emit(self.position())
