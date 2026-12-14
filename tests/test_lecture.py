@@ -107,7 +107,10 @@ def test_sortie_mono():
 # ---------------------------------------------------------------- lecteur en mode push
 
 from PySide6.QtCore import QCoreApplication, QObject, Signal  # noqa: E402
-from PySide6.QtMultimedia import QAudio  # noqa: E402
+from PySide6 import QtMultimedia as _QtMM  # noqa: E402
+
+# Une vraie carte son renvoie des valeurs QtAudio (Qt >= 6.7), pas QAudio : la fausse fait pareil.
+QAudio = getattr(_QtMM, "QtAudio", _QtMM.QAudio)
 
 
 class FauxPeripherique:
@@ -348,3 +351,21 @@ def test_tete_de_lecture_a_la_fin_repart_du_debut(lecteur):
     son = tone(440, 1.0, sr=48000, ch=2)
     lecteur.play(son, 48000, start=5.0)                  # après la fin du projet
     assert lecteur.state == "playing" and lecteur.position() == 0.0
+
+
+
+def test_comparaison_valeurs_qt_toutes_versions():
+    """QtAudio.Error.NoError et QAudio.Error.NoError ne sont pas égaux en PySide6 : on compare les noms."""
+    from module_mixage.gui.playback import _nom
+
+    for espace in {_QtMM.QAudio, QAudio}:
+        assert _nom(espace.Error.NoError) == "NoError"
+        assert _nom(espace.State.IdleState) == "IdleState"
+
+
+def test_erreur_reelle_de_la_carte_detectee(lecteur, monkeypatch):
+    erreurs = []
+    lecteur.error.connect(erreurs.append)
+    monkeypatch.setattr(FauxSink, "error", lambda self: QAudio.Error.OpenError)
+    lecteur.play(tone(440, 1.0, sr=48000, ch=2), 48000)
+    assert lecteur.state == "stopped" and erreurs and "OpenError" in erreurs[-1]

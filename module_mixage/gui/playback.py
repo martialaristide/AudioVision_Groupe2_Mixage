@@ -144,6 +144,17 @@ def output_candidates(default, outputs) -> list:
     return meme_casque + [d for d in normales if d not in meme_casque] + appels
 
 
+def _nom(valeur) -> str:
+    """Nom d'une valeur d'état ou d'erreur audio de Qt (« NoError », « IdleState »...).
+
+    Depuis Qt 6.7, ``QAudioSink.error()`` et ``state()`` renvoient des valeurs
+    ``QtAudio`` ; en PySide6 elles ne sont **jamais égales** aux valeurs ``QAudio``
+    de même nom (``QtAudio.Error.NoError != QAudio.Error.NoError``). On compare
+    donc les noms, ce qui fonctionne avec toutes les versions.
+    """
+    return getattr(valeur, "name", str(valeur).rsplit(".", 1)[-1])
+
+
 class AudioPlayer(QObject):
     """Lecteur d'un tampon float32 ``(n, canaux)`` avec position courante."""
 
@@ -286,10 +297,10 @@ class AudioPlayer(QObject):
         # un casque Bluetooth et une carte Realtek).
         self._sink.stateChanged.connect(self._on_qt_state)
         self._io = self._sink.start()
-        if self._io is None or self._sink.error() != QAudio.Error.NoError:
+        if self._io is None or _nom(self._sink.error()) != "NoError":
             raise RuntimeError(
                 f"La sortie audio « {dev.description()} » refuse la lecture "
-                f"({fmt.sampleRate()} Hz, {fmt.channelCount()} canaux, code Qt : {self._sink.error().name})."
+                f"({fmt.sampleRate()} Hz, {fmt.channelCount()} canaux, code Qt : {_nom(self._sink.error())})."
             )
         self._device = dev
         self._started_at = time.monotonic()
@@ -323,10 +334,11 @@ class AudioPlayer(QObject):
     def _on_qt_state(self, st) -> None:
         if self._sink is None:
             return
-        if st == QAudio.State.StoppedState and self._sink.error() not in (QAudio.Error.NoError, QAudio.Error.UnderrunError):
+        etat, erreur = _nom(st), _nom(self._sink.error())
+        if etat == "StoppedState" and erreur not in ("NoError", "UnderrunError"):
             log.warning("Sortie audio arrêtée : %s", self._sink.error())
             self._switch_device("ne répond pas")
-        elif st == QAudio.State.IdleState and self._state == "playing" and self.finished_sending:
+        elif etat == "IdleState" and self._state == "playing" and self.finished_sending:
             self.stop()  # tout a été joué ; un « Idle » avant la fin n'est qu'un manque de données passager
 
     def pause(self) -> None:
