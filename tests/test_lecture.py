@@ -102,3 +102,147 @@ def test_sortie_mono():
     son = tone(440, 0.1, sr=48000, ch=2, amp=0.5)
     x = np.frombuffer(to_device_pcm(son, 48000, _format(48000, 1, SF.Int16)), dtype="<i2")
     assert x.size == 4800
+
+
+# ---------------------------------------------------------------- lecteur en mode push
+
+from PySide6.QtCore import QCoreApplication, QObject, Signal  # noqa: E402
+from PySide6.QtMultimedia import QAudio  # noqa: E402
+
+
+class FauxPeripherique:
+    def isNull(self):
+        return False
+
+    def description(self):
+        return "Haut-parleurs (faux)"
+
+    def isFormatSupported(self, fmt):
+        return (fmt.sampleRate(), fmt.sampleFormat()) == (44100, SF.Float)
+
+    def preferredFormat(self):
+        return _format(44100, 2, SF.Float)
+
+
+class FauxFlux:
+    """QIODevice renvoyé par QAudioSink.start() : accepte au plus ``bytesFree`` octets."""
+
+    def __init__(self, sink):
+        self.sink, self.recu = sink, bytearray()
+
+    def write(self, data):
+        n = min(len(data), self.sink.bytesFree())
+        self.recu += bytes(data[:n])
+        self.sink.libre -= n
+        return n
+
+
+class FauxSink(QObject):
+    stateChanged = Signal(object)
+    instances: list = []
+
+    def __init__(self, dev, fmt, parent=None):
+        super().__init__(parent)
+        self.fmt, self.libre, self.arrete = fmt, 0, False
+        FauxSink.instances.append(self)
+
+    def setBufferSize(self, n):
+        self.taille = n
+        self.libre = n
+
+    def start(self, *args):
+        assert not args, "le lecteur doit utiliser le mode push (start() sans argument)"
+        self.flux = FauxFlux(self)
+        return self.flux
+
+    def bytesFree(self):
+        return self.libre
+
+    def consomme(self):
+        """La carte son a joué son tampon : elle réclame la suite."""
+        self.libre = self.taille
+
+    def error(self):
+        return QAudio.Error.NoError
+
+    def processedUSecs(self):
+        return 0
+
+    def suspend(self):
+        pass
+
+    def resume(self):
+        pass
+
+    def stop(self):
+        self.arrete = True
+
+
+@pytest.fixture
+def lecteur(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    from module_mixage.gui import playback
+
+    QApplication.instance() or QApplication([])
+    FauxSink.instances.clear()
+    monkeypatch.setattr(playback, "HAVE_QTMM", True)
+    monkeypatch.setattr(playback.QMediaDevices, "defaultAudioOutput", staticmethod(lambda: FauxPeripherique()))
+    monkeypatch.setattr(playback, "QAudioSink", FauxSink)
+    p = playback.AudioPlayer()
+    yield p
+    p.stop(emit=False)
+
+
+def test_lecture_pousse_tout_le_son_par_morceaux_puis_s_arrete(lecteur):
+    son = tone(440, 1.0, sr=48000, ch=2, amp=0.5)
+    etats, erreurs = [], []
+    lecteur.stateChanged.connect(etats.append)
+    lecteur.error.connect(erreurs.append)
+
+    lecteur.play(son, 48000)
+    sink = FauxSink.instances[-1]
+    attendu = to_device_pcm(son, 48000, sink.fmt)
+    assert len(sink.flux.recu) < len(attendu)          # on n'envoie pas tout d'un coup
+
+    tours = 0
+    while not lecteur.finished_sending and tours < 10_000:
+        sink.consomme()
+        lecteur._feed()
+        tours += 1
+    assert bytes(sink.flux.recu) == attendu             # tout le son, dans l'ordre, sans trou
+    assert tours >= 4                                   # environ 200 ms par envoi : 5 envois pour 1 s
+
+    sink.stateChanged.emit(QAudio.State.IdleState)       # la carte son a fini de jouer
+    QCoreApplication.processEvents()
+    assert etats[-1] == "stopped" and sink.arrete and not erreurs
+
+
+def test_manque_de_donnees_passager_n_arrete_pas_la_lecture(lecteur):
+    lecteur.play(tone(440, 1.0, sr=48000, ch=2), 48000)
+    sink = FauxSink.instances[-1]
+    sink.stateChanged.emit(QAudio.State.IdleState)       # « Idle » alors qu'il reste du son à envoyer
+    assert lecteur.state == "playing"
+
+
+def test_pause_n_envoie_plus_rien(lecteur):
+    lecteur.play(tone(440, 1.0, sr=48000, ch=2), 48000)
+    sink = FauxSink.instances[-1]
+    lecteur.pause()
+    avant = len(sink.flux.recu)
+    sink.consomme()
+    lecteur._feed()
+    assert len(sink.flux.recu) == avant
+    lecteur.resume()
+    sink.consomme()
+    lecteur._feed()
+    assert len(sink.flux.recu) > avant
+
+
+def test_arret_libere_la_sortie_audio(lecteur):
+    lecteur.play(tone(440, 1.0, sr=48000, ch=2), 48000)
+    sink = FauxSink.instances[-1]
+    lecteur.stop()
+    assert sink.arrete and lecteur.state == "stopped"
+    sink.consomme()
+    lecteur._feed()                                      # un dernier tic du minuteur ne plante pas

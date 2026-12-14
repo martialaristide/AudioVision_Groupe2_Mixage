@@ -6,6 +6,11 @@ l'on entend est exactement ce qui sera exporté), puis le tampon est joué :
 - moteur principal : ``QAudioSink`` (Qt Multimedia, inclus dans PySide6) ;
 - repli : ``sounddevice`` (PortAudio) s'il est installé.
 
+Le son est **poussé** vers la carte son par petits morceaux (mode « push » de
+``QAudioSink``), au rythme où elle les réclame : aucun ``QBuffer`` partagé avec
+le fil de lecture de Qt, qui pouvait être fermé pendant qu'il le lisait encore
+(« QIODevice::read (QBuffer): device not open » avec le moteur FFmpeg de Qt 6).
+
 Le format de lecture est **négocié avec la carte son** (:func:`choose_format`) :
 beaucoup de sorties Windows n'acceptent que leur propre format (par exemple
 44,1 kHz en flottant). Le tampon est alors converti (:func:`to_device_pcm`)
@@ -18,7 +23,7 @@ import logging
 import time
 
 import numpy as np
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 log = logging.getLogger(__name__)
 
@@ -103,8 +108,9 @@ class AudioPlayer(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._sink = None
-        self._buffer: QBuffer | None = None
-        self._bytes: QByteArray | None = None
+        self._io = None                  # QIODevice renvoyé par QAudioSink.start() (mode push)
+        self._pcm = b""                  # tampon converti au format de la carte son
+        self._written = 0                # octets déjà envoyés à la carte son
         self._sr = 48000
         self._ch = 2
         self._offset = 0.0               # position (s) de début de lecture du tampon
@@ -115,6 +121,9 @@ class AudioPlayer(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(30)
         self._timer.timeout.connect(self._tick)
+        self._feeder = QTimer(self)
+        self._feeder.setInterval(10)
+        self._feeder.timeout.connect(self._feed)
 
     # ------------------------------------------------------------------ propriétés
     @property
@@ -171,18 +180,38 @@ class AudioPlayer(QObject):
     def _play_qt(self, data: np.ndarray) -> None:
         dev = QMediaDevices.defaultAudioOutput()
         fmt = choose_format(dev, self._sr, self._ch)
-        self._bytes = QByteArray(to_device_pcm(data, self._sr, fmt))
-        self._buffer = QBuffer(self)
-        self._buffer.setData(self._bytes)
-        self._buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+        self._pcm = to_device_pcm(data, self._sr, fmt)
+        self._written = 0
         self._sink = QAudioSink(dev, fmt, self)
+        # tampon interne d'environ 200 ms : réactif à la pause sans risque de coupure
+        self._sink.setBufferSize(max(4096, int(fmt.bytesForDuration(200_000))))
         self._sink.stateChanged.connect(self._on_qt_state)
-        self._sink.start(self._buffer)
-        if self._sink.error() != QAudio.Error.NoError:
+        self._io = self._sink.start()
+        if self._io is None or self._sink.error() != QAudio.Error.NoError:
             raise RuntimeError(
                 f"La sortie audio « {dev.description()} » refuse la lecture "
                 f"({fmt.sampleRate()} Hz, {fmt.channelCount()} canaux)."
             )
+        self._feed()
+        self._feeder.start()
+
+    def _feed(self) -> None:
+        """Envoie à la carte son autant d'octets qu'elle peut en recevoir."""
+        if self._sink is None or self._io is None or self._state == "paused":
+            return
+        if self._written >= len(self._pcm):
+            self._feeder.stop()
+            return
+        free = self._sink.bytesFree()
+        if free <= 0:
+            return
+        n = self._io.write(self._pcm[self._written:self._written + free])
+        if n > 0:
+            self._written += int(n)
+
+    @property
+    def finished_sending(self) -> bool:
+        return self._written >= len(self._pcm)
 
     def _play_sd(self, data: np.ndarray) -> None:  # pragma: no cover - dépend du matériel
         self._data = data
@@ -196,8 +225,8 @@ class AudioPlayer(QObject):
             log.warning("Sortie audio arrêtée : %s", self._sink.error())
             self.stop()
             self.error.emit("La lecture s'est arrêtée : la sortie audio est occupée ou a été débranchée.")
-        elif st == QAudio.State.IdleState and self._state == "playing":
-            self.stop()
+        elif st == QAudio.State.IdleState and self._state == "playing" and self.finished_sending:
+            self.stop()  # tout a été joué ; un « Idle » avant la fin n'est qu'un manque de données passager
 
     def pause(self) -> None:
         if self._state != "playing":
@@ -214,6 +243,7 @@ class AudioPlayer(QObject):
             return
         if self._sink is not None:
             self._sink.resume()
+            self._feeder.start()
         elif _sd is not None and self._data is not None:  # pragma: no cover
             s = int(self._sd_paused_at * self._sr)
             _sd.play(self._data[s:], self._sr)
@@ -223,18 +253,18 @@ class AudioPlayer(QObject):
     def stop(self, emit: bool = True) -> None:
         pos = self.position()
         self._timer.stop()
+        self._feeder.stop()
         if self._sink is not None:
+            sink, self._sink = self._sink, None
             try:
-                self._sink.stateChanged.disconnect(self._on_qt_state)
+                sink.stateChanged.disconnect(self._on_qt_state)
             except (RuntimeError, TypeError):
                 pass
-            self._sink.stop()
-            self._sink.deleteLater()
-            self._sink = None
-        if self._buffer is not None:
-            buf, self._buffer = self._buffer, None
-            buf.close()
-            buf.deleteLater()
+            sink.stop()          # en mode push, Qt possède le QIODevice : rien d'autre à fermer
+            sink.deleteLater()
+        self._io = None
+        self._pcm = b""
+        self._written = 0
         if _sd is not None and self._data is not None:  # pragma: no cover
             _sd.stop()
         self._data = None
